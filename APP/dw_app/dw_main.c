@@ -8,7 +8,7 @@
 #include "g_GlobalValDef.h"
 #include "Type.h"
 uint8_t switch8 = 1;                           //拨码开关键值0b00000001
-uint8_t instance_mode = TAG;                         //设备运行角色
+uint8_t instance_mode = ANCHOR;                         //设备运行角色
 uint8_t dev_id;                                         //设备ID
 uint8_t group_id;                                       //组ID
 uint8_t anc_id;                                         //如当前角色是基站，则表示当前基站ID
@@ -124,6 +124,9 @@ void parse_uart(uint8_t* data);
 
 void set_instance(void)
 {
+#if UWB_NETWORK_ENABLED
+    uwb_network_start();
+#else
 //	led_off(LED_ALL);
 
 	/* 根据基站和标签配置 */
@@ -162,6 +165,8 @@ void set_instance(void)
         dwt_forcetrxoff();
         state = STA_IDLE;
     }
+
+#endif
 }
 
 /******************************************************************
@@ -546,7 +551,7 @@ void DW1000_init(void)
      */
 	
 	/* 使用6.8MHz配置 */
-	inst_slot_number = MAX_TAG_NUMBER_SW2_ON;
+	inst_slot_number = UWB_NET_TAGS;
 	dwt_configure(&config1);//设置射频通信参数
 	inst_dataRate = config1.dataRate;
 	inst_ch = config1.chan;
@@ -587,11 +592,11 @@ void DW1000_init(void)
 	{
 		/* 读参数配置失败 使用默认配置 */
 		g_DevConfig.DeviceID = 0;
-		g_DevConfig.DeviceMode = TAG;
+		g_DevConfig.DeviceMode = UWB_NETWORK_BOARD_ROLE;
 		g_DevConfig.PanID = PAN_ID;
 		g_DevConfig.AntDelay = ANT_DLY;
 		g_DevConfig.SolutionMode = 0;	//测距模式
-		g_DevConfig.DwConfig = config2;
+		g_DevConfig.DwConfig = config1;
 		g_DevConfig.AnchorHeight = 1.9;	//默认基站高度1.9m 标签高度0.1m(10cm)
 		g_DevConfig.TagHeight = 0.1;
 	}
@@ -601,7 +606,9 @@ void DW1000_init(void)
 	}
 
 	/* 配置基站和标签模式 */
+	g_DevConfig.DeviceMode = UWB_NETWORK_BOARD_ROLE;
 	instance_mode = g_DevConfig.DeviceMode;
+	g_DevConfig.DwConfig = config1;
 //	instance_mode = ANCHOR;		//配置为基站
 //	instance_mode = TAG;		//配置为标签
 
@@ -1128,18 +1135,65 @@ void dw_imu_fusion_init(void)
     fusion.madgwick = madgwick;
 }
 
+#if UWB_NETWORK_ENABLED && UWB_NETWORK_BOARD_ROLE == UWB_NET_TAG_ROLE
+
+/* One immutable batch per second; the radio has released this tag's block. */
+static void dw_network_batch(void)
+{
+    uwb_net_batch_t batch;
+    double distances[4], xy[4][2], x=0.0, y=0.0;
+    uint8_t counts[4], mask, used_mask=0, coordinate_mask=0, i;
+    uint32_t measured_us;
+    int valid=0, length;
+    char line[384];
+    if (!uwb_network_take_batch(&batch)) return;
+    mask=uwb_net_fuse_batch(&batch,distances,counts,&measured_us);
+    for(i=0;i<4;i++) {
+        xy[i][0]=anchor_cood[i].x;xy[i][1]=anchor_cood[i].y;
+        if(anchor_cood[i].x!=0 || anchor_cood[i].y!=0 || anchor_cood[i].lat!=0 || anchor_cood[i].lon!=0)
+            coordinate_mask|=(uint8_t)(1U<<i);
+        distance_report[i]=(mask&(1U<<i))?(int32_t)(distances[i]*1000.0+0.5):-1;
+    }
+    if(g_DevConfig.SolutionMode==2)
+        valid=uwb_net_solve((const double (*)[2])xy,distances,(uint8_t)(mask&coordinate_mask),
+            g_DevConfig.AnchorHeight-g_DevConfig.TagHeight,&x,&y,&used_mask);
+    if(valid) {
+        tag_pos.x=x;tag_pos.y=y;
+        if(anchor_cood[0].lat!=0 || anchor_cood[0].lon!=0)
+            enu_to_gps(x,y,anchor_cood[0].lat,anchor_cood[0].lon,&tag_pos.lat,&tag_pos.lon);
+    }
+    g_OutputFlag.TagAbnormal=(uint8_t)!valid;
+    if(!ShowRanging) return;
+    if(valid)
+        length=snprintf(line,sizeof(line),
+            "UWBpos tag=%u frame=%lu t_us=%lu valid=1 mask=%02X samples=%u/%u/%u/%u PosX=%.3f PosY=%.3f d0=%.3f d1=%.3f d2=%.3f d3=%.3f\r\n",
+            batch.tag,(unsigned long)batch.frame,(unsigned long)measured_us,used_mask,
+            counts[0],counts[1],counts[2],counts[3],x,y,distances[0],distances[1],distances[2],distances[3]);
+    else
+        length=snprintf(line,sizeof(line),
+            "UWBpos tag=%u frame=%lu t_us=%lu valid=0 mask=%02X mode=%u samples=%u/%u/%u/%u PosX=nan PosY=nan d0=%.3f d1=%.3f d2=%.3f d3=%.3f\r\n",
+            batch.tag,(unsigned long)batch.frame,(unsigned long)measured_us,mask,g_DevConfig.SolutionMode,
+            counts[0],counts[1],counts[2],counts[3],distances[0],distances[1],distances[2],distances[3]);
+    if(length>0 && length<(int)sizeof(line))uwb_network_write(line,(uint16_t)length);
+}
+#endif
+
 void dw_main(void)
 {
 //    uint8_t UART_TX_DATA[512], UART_TX_DEBUG[128];//串口数据输出
+#if !UWB_NETWORK_ENABLED
     int len=0,len2=0;
     static uint16_t fn = 0;         //串口数据流水号，每帧数据+1
 	uint8_t ret;
 	uint16_t slen=0;
+#endif
 	uint16_t rb=0;
 	uint8_t i, gcnt;
 	int transret=0;
 	
+#if !UWB_NETWORK_ENABLED
 	IMUResult imuret;
+#endif
 
 	/* DW1000 初始化 */
     DW1000_init();
@@ -1153,7 +1207,9 @@ void dw_main(void)
 	imu_timer = uwTick;
 	
 	flushcycle = uwTick;
+#if !UWB_NETWORK_ENABLED
 	g_DevConfig.StatisticsMode = 1;
+#endif
 	dw_imu_fusion_init();	//初始化融合算法
 	uwb_gps_init(&xgps);	//初始化gps转换算法
 	memset(anchor_cood, 0x00, sizeof(anchor_cood));
@@ -1180,8 +1236,21 @@ void dw_main(void)
 	}
 	
 	/* 测距功能实现，按角色执行基站状态机或标签状态机 */
+    set_instance(); /* Start the network after all blocking startup work. */
     while(1)
     {
+#if UWB_NETWORK_ENABLED
+        uwb_network_process();
+        if(uwb_network_background_allowed()) {
+#if UWB_NETWORK_BOARD_ROLE == UWB_NET_TAG_ROLE
+            dw_network_batch();
+#endif
+
+        if(uwb_network_command_allowed() && DebugRecvProcess()==DBGRET_OK)
+            CmdRecvProcess((char *)&g_DebugDatBuf+1,'$',1);
+        }
+#else
+
 		if (instance_mode == TAG)
 			tag_app();
 		else if (instance_mode == ANCHOR)
@@ -1268,7 +1337,9 @@ void dw_main(void)
 //			g_Uart3.usRxCount = 0;
 //			memset(g_RxBuf3, 0, sizeof(g_RxBuf3));
 //		}
-    }
+
+#endif
+}
 }
 
 /*
