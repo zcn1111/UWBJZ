@@ -1134,8 +1134,7 @@ static void dw_network_batch(void)
     double distances[4], xy[4][2], x=0.0, y=0.0;
     uint8_t counts[4], mask, used_mask=0, coordinate_mask=0, i;
     uint32_t measured_us;
-    int valid=0, length;
-    char line[384];
+    int valid=0;
     if (!uwb_network_take_batch(&batch)) return;
     mask=uwb_net_fuse_batch(&batch,distances,counts,&measured_us);
     for(i=0;i<4;i++) {
@@ -1153,18 +1152,8 @@ static void dw_network_batch(void)
             enu_to_gps(x,y,anchor_cood[0].lat,anchor_cood[0].lon,&tag_pos.lat,&tag_pos.lon);
     }
     g_OutputFlag.TagAbnormal=(uint8_t)!valid;
-    if(UWB_NET_LINK_STATS_ONLY || !ShowRanging) return;
-    if(valid)
-        length=snprintf(line,sizeof(line),
-            "UWBpos tag=%u frame=%lu t_us=%lu valid=1 mask=%02X samples=%u/%u/%u/%u PosX=%.3f PosY=%.3f d0=%.3f d1=%.3f d2=%.3f d3=%.3f\r\n",
-            batch.tag,(unsigned long)batch.frame,(unsigned long)measured_us,used_mask,
-            counts[0],counts[1],counts[2],counts[3],x,y,distances[0],distances[1],distances[2],distances[3]);
-    else
-        length=snprintf(line,sizeof(line),
-            "UWBpos tag=%u frame=%lu t_us=%lu valid=0 mask=%02X mode=%u samples=%u/%u/%u/%u PosX=nan PosY=nan d0=%.3f d1=%.3f d2=%.3f d3=%.3f\r\n",
-            batch.tag,(unsigned long)batch.frame,(unsigned long)measured_us,mask,g_DevConfig.SolutionMode,
-            counts[0],counts[1],counts[2],counts[3],distances[0],distances[1],distances[2],distances[3]);
-    if(length>0 && length<(int)sizeof(line))uwb_network_write(line,(uint16_t)length);
+    uwb_network_write_batch(&batch,distances,counts,measured_us,valid,
+        valid?used_mask:mask,g_DevConfig.SolutionMode,x,y);
 }
 #endif
 
@@ -1221,7 +1210,7 @@ void dw_main(void)
 		transret = uwb_gps_calibrate(&xgps, xpoint, gcnt);		//初始化经纬度坐标
 		if (!transret)
 		{
-			if(!UWB_NET_LINK_STATS_ONLY)ShowAnchorCoordinates();
+			/* Startup remains quiet; coordinates are available through $setcoord. */
 		}
 	}
 	
@@ -1236,8 +1225,11 @@ void dw_main(void)
             dw_network_batch();
 #endif
 
-        if(uwb_network_command_allowed() && DebugRecvProcess()==DBGRET_OK)
+        if(uwb_network_command_allowed() && DebugRecvProcess()==DBGRET_OK) {
+            uwb_network_command_output(1);
             CmdRecvProcess((char *)&g_DebugDatBuf+1,'$',1);
+            uwb_network_command_output(0);
+        }
         }
 #else
 
@@ -1316,7 +1308,9 @@ void dw_main(void)
 		int16_t dbgret = DebugRecvProcess();
 		if (dbgret == DBGRET_OK)
 		{
+			uwb_network_command_output(1);
 			CmdRecvProcess((char*)&g_DebugDatBuf+1, '$', 1);	//数据解析 '$'数据头 需要\r\n结尾
+			uwb_network_command_output(0);
 		
 		
 		}		

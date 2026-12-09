@@ -2,6 +2,7 @@
 #include "BSP.h"
 #include "string.h"
 #include "instance.h"
+#include <stdlib.h>
 //#include "app_glovar.h"
 #include "uwb_gps_transform.h"
 #include "g_GlobalValDef.h"
@@ -633,53 +634,40 @@ DbgResult_t Cmd_SetSolutionMode(uint8_t Argc, char *Argv[])
 /* 设置统计模式 */
 DbgResult_t Cmd_SetStatMode(uint8_t Argc, char *Argv[])
 {
-	uint8_t mode=0;
-	
-	/* 检查参数个数 不含参数显示当前解算模式 */
-	if (Argc == 0)
-	{
-		debug_printf("Mode = %d\r\n", g_DevConfig.StatisticsMode);
-	}
-	
-	/* 配置参数 */
-	if (Argc >= 1)
-	{
-		mode = atol(Argv[1]);
-		if ((mode >= 0) && (mode <= 1))
-		{
-			g_DevConfig.StatisticsMode = mode;
-			debug_printf("Set statistic mode OK!\r\n");
-			return DBGRET_OK;
-		}
-	}
-	
-	return DBGRET_ERR_ARG_ILLEGAL;
+    uint8_t enabled;
+    if(Argc==0) {debug_printf("Mode = %d\r\n",g_DevConfig.StatisticsMode);return DBGRET_OK;}
+    if(Argc!=1 || (strcmp(Argv[1],"0")!=0 && strcmp(Argv[1],"1")!=0))return DBGRET_ERR_ARG_ILLEGAL;
+    enabled=(uint8_t)(Argv[1][0]=='1');
+#if UWB_NETWORK_ENABLED
+    {
+        uint8_t mask=uwb_network_output_mask();
+        mask=enabled?(uint8_t)(mask|UWB_NET_OUTPUT_LINK):(uint8_t)(mask&~UWB_NET_OUTPUT_LINK);
+        if(!uwb_network_set_output(mask,uwb_network_output_interval()))return DBGRET_ERR_OTHER;
+    }
+#else
+    g_DevConfig.StatisticsMode=enabled;
+#endif
+    debug_printf("Set statistic mode OK!\r\n");
+    return DBGRET_OK;
 }
 
 /* 设置统计模式 */
 DbgResult_t Cmd_SetShowMode(uint8_t Argc, char *Argv[])
 {
-	uint8_t mode=0;
-	
-	/* 检查参数个数 */
-	if (Argc >= 1)
-	{
-		mode = atol(Argv[1]);
-		if (mode != 0)
-		{
-			g_DevConfig.ShowSolution = 1;
-			debug_printf("Show Solution ON!\r\n");
-			return DBGRET_OK;
-		}
-		else
-		{
-			g_DevConfig.ShowSolution = 0;
-			debug_printf("Show Solution OFF!\r\n");
-			return DBGRET_OK;
-		}
-	}
-	
-	return DBGRET_ERR_ARG_ILLEGAL;
+    uint8_t enabled;
+    if(Argc!=1 || (strcmp(Argv[1],"0")!=0 && strcmp(Argv[1],"1")!=0))return DBGRET_ERR_ARG_ILLEGAL;
+    enabled=(uint8_t)(Argv[1][0]=='1');
+#if UWB_NETWORK_ENABLED
+    {
+        uint8_t mask=uwb_network_output_mask(),bits=UWB_NET_OUTPUT_POS|UWB_NET_OUTPUT_RAW;
+        mask=enabled?(uint8_t)(mask|bits):(uint8_t)(mask&~bits);
+        if(!uwb_network_set_output(mask,uwb_network_output_interval()))return DBGRET_ERR_OTHER;
+    }
+#else
+    if(instance_mode==TAG)ShowRanging=enabled;else g_DevConfig.ShowSolution=enabled;
+#endif
+    debug_printf("Show Solution %s!\r\n",enabled?"ON":"OFF");
+    return DBGRET_OK;
 }
 
 /* $uwbrate [850|6800]: local live switch. $setconfig save persists it. */
@@ -701,7 +689,7 @@ DbgResult_t Cmd_UwbRate(uint8_t Argc, char *Argv[])
         (unsigned)p->attempts,(unsigned)p->samples,(unsigned)p->preamble_symbols,
         (unsigned)p->pac_symbols,(unsigned)g_DevConfig.DwConfig.sfdTO,
         (unsigned long)p->range_us,(unsigned long)p->tag_us,
-        (unsigned long)UWB_NET_SUPERFRAME_US,(unsigned)!UWB_NET_LINK_STATS_ONLY);
+        (unsigned long)UWB_NET_SUPERFRAME_US,(unsigned)((uwb_network_output_mask()&UWB_NET_OUTPUT_POS)!=0));
     return DBGRET_OK;
 #else
     (void)Argc;(void)Argv;
@@ -709,54 +697,40 @@ DbgResult_t Cmd_UwbRate(uint8_t Argc, char *Argv[])
 #endif
 }
 
-DbgResult_t Cmd_UwbDiag(uint8_t Argc, char *Argv[])
+/* Runtime automatic output; changing this never reinitialises the radio. */
+DbgResult_t Cmd_UwbOutput(uint8_t Argc, char *Argv[])
 {
 #if UWB_NETWORK_ENABLED
-    if(Argc>1 || (Argc==1 && strcmp(Argv[1],"0")!=0 && strcmp(Argv[1],"1")!=0))
-        return DBGRET_ERR_ARG_ILLEGAL;
-    if(Argc==1) {
-        g_DevConfig.StatisticsMode=(uint8_t)(Argv[1][0]=='1');
-        uwb_network_set_diagnostics(g_DevConfig.StatisticsMode);
+    uint8_t mask=uwb_network_output_mask();
+    uint32_t interval=uwb_network_output_interval();
+    long value;
+    char *end;
+    if(Argc>2)return DBGRET_ERR_ARG_ILLEGAL;
+    if(Argc) {
+        if(!uwb_net_parse_output(Argv[1],&mask))return DBGRET_ERR_ARG_ILLEGAL;
+#if UWB_NETWORK_BOARD_ROLE != UWB_NET_TAG_ROLE
+        if(mask)return DBGRET_ERR_ARG_ILLEGAL;
+#endif
+        if(Argc==2) {
+            if(Argv[2][0]<'0' || Argv[2][0]>'9')return DBGRET_ERR_ARG_ILLEGAL;
+            value=strtol(Argv[2],&end,10);
+            if(*end || value<(long)UWB_NET_OUTPUT_MIN_MS || value>(long)UWB_NET_OUTPUT_MAX_MS)
+                return DBGRET_ERR_ARG_ILLEGAL;
+            interval=(uint32_t)value;
+        }
+        if(!uwb_network_set_output(mask,interval))return DBGRET_ERR_OTHER;
     }
-    uwb_network_diag();
+    debug_printf("UWBout mask=%u link=%u pos=%u raw=%u link_ms=%lu persist=ram\r\n",
+        (unsigned)mask,(unsigned)((mask&UWB_NET_OUTPUT_LINK)!=0),
+        (unsigned)((mask&UWB_NET_OUTPUT_POS)!=0),(unsigned)((mask&UWB_NET_OUTPUT_RAW)!=0),
+        (unsigned long)interval);
     return DBGRET_OK;
 #else
-
-	if (instance_mode != ANCHOR)
-	{
-		debug_printf("uwbdiag requires anchor mode.\r\n");
-		return DBGRET_ERR_OTHER;
-	}
-	if (Argc > 3 || (Argc >= 1 && strcmp(Argv[1], "0") != 0 && strcmp(Argv[1], "1") != 0))
-	{
-		return DBGRET_ERR_ARG_ILLEGAL;
-	}
-
-	uint8_t params[2] = {MAX_AHCHOR_NUMBER, MAX_AHCHOR_NUMBER};
-	for (uint8_t i = 2; i <= Argc; i++)
-	{
-		char *end;
-		long value = strtol(Argv[i], &end, 10);
-		if (Argv[1][0] != '1' || end == Argv[i] || *end != '\0' || value < 0 || value >= MAX_AHCHOR_NUMBER)
-		{
-			return DBGRET_ERR_ARG_ILLEGAL;
-		}
-		params[i - 2] = (uint8_t)value;
-	}
-	if (Argc >= 2 && params[0] != anc_id)
-	{
-		return DBGRET_ERR_ARG_OUTRANGE;
-	}
-
-	if (Argc >= 1)
-	{
-		anc_diag_set_mode(Argv[1][0] == '1', Argc >= 2, params[1]);
-	}
-	anc_diag_report();
-	return DBGRET_OK;
-
+    (void)Argc;(void)Argv;
+    return DBGRET_ERR_OTHER;
 #endif
 }
+
 
 DbgResult_t Cmd_Uwb2Power(uint8_t Argc, char *Argv[])
 {

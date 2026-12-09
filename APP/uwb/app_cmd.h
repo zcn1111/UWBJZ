@@ -34,7 +34,7 @@ DbgResult_t Cmd_ReadUwbAnchorsInfo(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_SetDevConfig(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_SetSolutionMode(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_SetShowMode(uint8_t Argc, char *Argv[]);
-DbgResult_t Cmd_UwbDiag(uint8_t Argc, char *Argv[]);
+DbgResult_t Cmd_UwbOutput(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_UwbRate(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_Uwb2Power(uint8_t Argc, char *Argv[]);
 DbgResult_t Cmd_SetUserdata(uint8_t Argc, char *Argv[]);
@@ -49,7 +49,7 @@ DbgResult_t Cmd_SetUserdata(uint8_t Argc, char *Argv[]);
 	X("setmode",	Cmd_SetSolutionMode)	\
 	X("setshow",	Cmd_SetShowMode)		\
 	X("uwbrate",	Cmd_UwbRate)		\
-	X("uwbdiag",	Cmd_UwbDiag)		\
+	X("uwbout",	Cmd_UwbOutput)		\
 	X("uwb2power",	Cmd_Uwb2Power)		\
 	X("userdata",	Cmd_SetUserdata)
 
