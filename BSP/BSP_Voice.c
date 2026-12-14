@@ -227,7 +227,7 @@ void DATA_CHANGE_PACK_SEND(uint8_t* DATA_BUF,uint16_t DATA_LEN)
 入参:
 出参:    1: 更换成功 0:更换失败
 ----------------------------------------*/
-bool DATA_CHANGE()
+bool DATA_CHANGE(void)
 {
 	uint16_t i =0;
 	uint16_t PACK_LEN;

@@ -15,7 +15,7 @@ extern uint8_t DATA_SONG[512]; //¥Ê∑≈“Ù∆µ ˝æ›
 
 #define VOICE_SO()	        HAL_GPIO_ReadPin(VOICE_MISO_PORT,VOICE_MISO_PIN)
 
-bool DATA_CHANGE();
+bool DATA_CHANGE(void);
 void Get512Byte(uint16_t num);
 void WT588E_PLAY(uint8_t DDATA);
 void JudgeUpdateVoice(void);
